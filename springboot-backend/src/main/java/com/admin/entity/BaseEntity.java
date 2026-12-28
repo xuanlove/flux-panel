@@ -31,7 +31,7 @@ public class BaseEntity implements Serializable {
     private Long updatedTime;
 
     /**
-     * 状态（0：正常，1：删除）
+     * 状态（具体语义由各业务实体定义，通常 1：启用/在线，0：停用/离线）
      */
     private Integer status;
 } 

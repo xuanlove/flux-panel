@@ -50,6 +50,9 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
 
     private static final long BYTES_TO_GB = 1024L * 1024L * 1024L;
 
+    /** 端口分配锁：避免并发创建转发时分配到相同端口 */
+    private static final Object PORT_ALLOC_LOCK = new Object();
+
     @Resource
     @Lazy
     private TunnelService tunnelService;
@@ -84,16 +87,19 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return R.err(permissionResult.getErrorMessage());
         }
 
-        // 4. 分配端口
-        PortAllocation portAllocation = allocatePorts(tunnel, forwardDto.getInPort());
-        if (portAllocation.isHasError()) {
-            return R.err(portAllocation.getErrorMessage());
-        }
+        // 4. 分配端口并保存（加锁避免并发创建时分配到相同端口）
+        Forward forward;
+        synchronized (PORT_ALLOC_LOCK) {
+            PortAllocation portAllocation = allocatePorts(tunnel, forwardDto.getInPort());
+            if (portAllocation.isHasError()) {
+                return R.err(portAllocation.getErrorMessage());
+            }
 
-        // 5. 创建并保存Forward对象
-        Forward forward = createForwardEntity(forwardDto, currentUser, portAllocation);
-        if (!this.save(forward)) {
-            return R.err("端口转发创建失败");
+            // 5. 创建并保存Forward对象
+            forward = createForwardEntity(forwardDto, currentUser, portAllocation);
+            if (!this.save(forward)) {
+                return R.err("端口转发创建失败");
+            }
         }
 
         // 6. 获取所需的节点信息
@@ -215,7 +221,12 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         }
 
         // 6. 更新Forward对象
-        Forward updatedForward = updateForwardEntity(forwardUpdateDto, existForward, tunnel);
+        Forward updatedForward;
+        try {
+            updatedForward = updateForwardEntity(forwardUpdateDto, existForward, tunnel);
+        } catch (RuntimeException e) {
+            return R.err(e.getMessage());
+        }
 
         // 7. 获取所需的节点信息
         NodeInfo nodeInfo = getRequiredNodes(tunnel);
@@ -224,22 +235,42 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         }
 
         // 8. 调用Gost服务更新转发
+        // 隧道未变化时不会计算 permissionResult，限速规则统一从用户隧道权限中获取，避免限速配置丢失
+        Integer limiter = userTunnel != null ? userTunnel.getSpeedId() : null;
         R gostResult;
         if (tunnelChanged) {
             // 隧道变化时：先删除原配置，再创建新配置
-            gostResult = updateGostServicesWithTunnelChange(existForward, updatedForward, tunnel, permissionResult != null ? permissionResult.getLimiter() : null, nodeInfo, userTunnel);
+            gostResult = updateGostServicesWithTunnelChange(existForward, updatedForward, tunnel, limiter, nodeInfo, userTunnel);
         } else {
             // 隧道未变化时：直接更新配置
-            gostResult = updateGostServices(updatedForward, tunnel, permissionResult != null ? permissionResult.getLimiter() : null, nodeInfo, userTunnel);
+            gostResult = updateGostServices(updatedForward, tunnel, limiter, nodeInfo, userTunnel);
         }
 
         if (gostResult.getCode() != 0) {
             return gostResult;
         }
-        updatedForward.setStatus(1);
+        // 更新 Gost 配置会重建并启动服务，若原转发处于暂停状态，需要重新暂停以保持状态一致
+        int previousStatus = existForward.getStatus() != null ? existForward.getStatus() : FORWARD_STATUS_ACTIVE;
+        if (previousStatus == FORWARD_STATUS_PAUSED) {
+            pauseUpdatedForwardService(updatedForward, tunnel, userTunnel, nodeInfo);
+            updatedForward.setStatus(FORWARD_STATUS_PAUSED);
+        } else {
+            updatedForward.setStatus(FORWARD_STATUS_ACTIVE);
+        }
         // 9. 保存更新
         boolean result = this.updateById(updatedForward);
         return result ? R.ok("端口转发更新成功") : R.err("端口转发更新失败");
+    }
+
+    /**
+     * 更新配置后保持原有的暂停状态
+     */
+    private void pauseUpdatedForwardService(Forward forward, Tunnel tunnel, UserTunnel userTunnel, NodeInfo nodeInfo) {
+        String serviceName = buildServiceName(forward.getId(), forward.getUserId(), userTunnel);
+        GostUtil.PauseService(nodeInfo.getInNode().getId(), serviceName);
+        if (tunnel.getType() == TUNNEL_TYPE_TUNNEL_FORWARD && nodeInfo.getOutNode() != null) {
+            GostUtil.PauseRemoteService(nodeInfo.getOutNode().getId(), serviceName);
+        }
     }
 
     @Override
@@ -565,7 +596,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
 
         } catch (Exception e) {
             log.error("更新转发排序失败", e);
-            return R.err("更新排序时发生错误: " + e.getMessage());
+            return R.err("更新排序时发生错误");
         }
     }
 

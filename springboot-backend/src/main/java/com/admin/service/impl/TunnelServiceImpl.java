@@ -194,7 +194,6 @@ public class TunnelServiceImpl extends ServiceImpl<TunnelMapper, Tunnel> impleme
         this.updateById(existingTunnel);
         int err = 0;
         if (up != 0){
-            System.out.println("123123");
             List<Forward> tunnel = forwardService.list(new QueryWrapper<Forward>().eq("tunnel_id", tunnelUpdateDto.getId()));
             if (!tunnel.isEmpty()) {
                 for (Forward forward : tunnel) {
@@ -594,34 +593,43 @@ public class TunnelServiceImpl extends ServiceImpl<TunnelMapper, Tunnel> impleme
      * @return 隧道DTO列表
      */
     private List<TunnelListDto> convertToTunnelListDtos(List<Tunnel> tunnelEntities) {
+        // 一次性查询全部节点，避免每个隧道单独查询数据库（N+1）
+        Map<Long, Node> nodeMap = new HashMap<>();
+        List<Node> nodes = nodeService.list();
+        if (nodes != null) {
+            for (Node node : nodes) {
+                nodeMap.put(node.getId(), node);
+            }
+        }
         return tunnelEntities.stream()
-                .map(this::convertToTunnelListDto)
+                .map(tunnel -> convertToTunnelListDto(tunnel, nodeMap))
                 .collect(Collectors.toList());
     }
 
     /**
      * 将Tunnel实体转换为TunnelListDto
-     * 
+     *
      * @param tunnel 隧道实体
+     * @param nodeMap 节点缓存
      * @return 隧道列表DTO
      */
-    private TunnelListDto convertToTunnelListDto(Tunnel tunnel) {
+    private TunnelListDto convertToTunnelListDto(Tunnel tunnel, Map<Long, Node> nodeMap) {
         TunnelListDto dto = new TunnelListDto();
         dto.setId(tunnel.getId().intValue());
         dto.setName(tunnel.getName());
         dto.setIp(tunnel.getInIp());
         dto.setType(tunnel.getType());
         dto.setProtocol(tunnel.getProtocol());
-        
+
         // 获取入口节点的端口范围信息
         if (tunnel.getInNodeId() != null) {
-            Node inNode = nodeService.getById(tunnel.getInNodeId());
+            Node inNode = nodeMap.get(tunnel.getInNodeId());
             if (inNode != null) {
                 dto.setInNodePortSta(inNode.getPortSta());
                 dto.setInNodePortEnd(inNode.getPortEnd());
             }
         }
-        
+
         return dto;
     }
 

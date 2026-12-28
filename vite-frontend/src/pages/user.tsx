@@ -32,8 +32,7 @@ import {
   UserTunnel, 
   UserTunnelForm, 
   Tunnel, 
-  SpeedLimit, 
-  Pagination as PaginationType 
+  SpeedLimit 
 } from '@/types';
 import {
   getAllUsers,
@@ -107,11 +106,6 @@ export default function UserPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchKeyword, setSearchKeyword] = useState('');
-  const [pagination, setPagination] = useState<PaginationType>({
-    current: 1,
-    size: 10,
-    total: 0
-  });
 
   // 用户表单相关状态
   const { isOpen: isUserModalOpen, onOpen: onUserModalOpen, onClose: onUserModalClose } = useDisclosure();
@@ -176,17 +170,13 @@ export default function UserPage() {
     loadUsers();
     loadTunnels();
     loadSpeedLimits();
-  }, [pagination.current, pagination.size, searchKeyword]);
+  }, []);
 
   // 数据加载函数
   const loadUsers = async () => {
     setLoading(true);
     try {
-      const response = await getAllUsers({
-        current: pagination.current,
-        size: pagination.size,
-        keyword: searchKeyword
-      });
+      const response = await getAllUsers();
       
       if (response.code === 0) {
         const data = response.data || {};
@@ -239,10 +229,8 @@ export default function UserPage() {
     }
   };
 
-  // 用户管理操作
+  // 用户管理操作（搜索改为本地过滤，输入时即时生效）
   const handleSearch = () => {
-    setPagination(prev => ({ ...prev, current: 1 }));
-    loadUsers();
   };
 
   const handleAdd = () => {
@@ -526,6 +514,14 @@ export default function UserPage() {
     speedLimit => speedLimit.tunnelId === editTunnelForm?.tunnelId
   );
 
+  // 本地按用户名过滤，避免依赖后端分页/搜索参数
+  const filteredUsers = users.filter((user) => {
+    const keyword = searchKeyword.trim().toLowerCase();
+    if (!keyword) return true;
+    return (user.user || '').toLowerCase().includes(keyword)
+      || (user.name || '').toLowerCase().includes(keyword);
+  });
+
   return (
     
       <div className="px-3 lg:px-6 py-8">
@@ -579,7 +575,7 @@ export default function UserPage() {
             <span className="text-default-600">正在加载...</span>
           </div>
         </div>
-      ) : users.length === 0 ? (
+      ) : filteredUsers.length === 0 ? (
         <Card className="shadow-sm border border-gray-200 dark:border-gray-700">
           <CardBody className="text-center py-16">
             <div className="flex flex-col items-center gap-4">
@@ -595,7 +591,7 @@ export default function UserPage() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-          {users.map((user) => {
+          {filteredUsers.map((user) => {
             const userStatus = getUserStatus(user);
             const expStatus = user.expTime ? getExpireStatus(user.expTime) : null;
             const usedFlow = calculateUserTotalUsedFlow(user);

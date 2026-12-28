@@ -1,5 +1,7 @@
 package com.admin.common.utils;
 
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -12,6 +14,79 @@ public class Md5Util {
 
     private static final String MD5_ALGORITHM = "MD5";
     private static final String DEFAULT_SALT = "admin_salt_2024";
+
+    /** 密码哈希格式：pbkdf2$迭代次数$盐(Base64)$哈希(Base64) */
+    private static final String PBKDF2_PREFIX = "pbkdf2";
+    private static final String PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256";
+    private static final int PBKDF2_ITERATIONS = 120000;
+    private static final int PBKDF2_KEY_LENGTH = 256;
+    private static final int PBKDF2_SALT_LENGTH = 16;
+
+    /**
+     * 使用 PBKDF2 + 随机盐对密码进行哈希（新密码统一使用该方式存储）
+     *
+     * @param password 原始密码
+     * @return 形如 pbkdf2$120000$salt$hash 的哈希字符串
+     */
+    public static String hashPassword(String password) {
+        if (password == null) {
+            return null;
+        }
+        try {
+            byte[] salt = new byte[PBKDF2_SALT_LENGTH];
+            new SecureRandom().nextBytes(salt);
+            byte[] hash = pbkdf2(password, salt, PBKDF2_ITERATIONS);
+            return PBKDF2_PREFIX + "$" + PBKDF2_ITERATIONS + "$"
+                    + Base64.getEncoder().encodeToString(salt) + "$"
+                    + Base64.getEncoder().encodeToString(hash);
+        } catch (Exception e) {
+            throw new RuntimeException("密码加密失败", e);
+        }
+    }
+
+    /**
+     * 判断已存储的密码哈希是否为旧版无盐 MD5
+     */
+    public static boolean isLegacyHash(String storedPassword) {
+        return storedPassword != null && !storedPassword.startsWith(PBKDF2_PREFIX + "$");
+    }
+
+    /**
+     * 校验密码（兼容旧版无盐 MD5 与新版本 PBKDF2）
+     *
+     * @param password       原始密码
+     * @param storedPassword 数据库中存储的密码哈希
+     * @return 是否匹配
+     */
+    public static boolean verifyPassword(String password, String storedPassword) {
+        if (password == null || storedPassword == null) {
+            return false;
+        }
+        if (storedPassword.startsWith(PBKDF2_PREFIX + "$")) {
+            try {
+                String[] parts = storedPassword.split("\\$");
+                if (parts.length != 4) {
+                    return false;
+                }
+                int iterations = Integer.parseInt(parts[1]);
+                byte[] salt = Base64.getDecoder().decode(parts[2]);
+                byte[] expected = Base64.getDecoder().decode(parts[3]);
+                byte[] actual = pbkdf2(password, salt, iterations);
+                return MessageDigest.isEqual(expected, actual);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        // 旧版无盐 MD5 兼容校验
+        String encrypted = md5(password);
+        return encrypted != null && encrypted.equalsIgnoreCase(storedPassword);
+    }
+
+    private static byte[] pbkdf2(String password, byte[] salt, int iterations) throws Exception {
+        PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iterations, PBKDF2_KEY_LENGTH);
+        SecretKeyFactory factory = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM);
+        return factory.generateSecret(spec).getEncoded();
+    }
     
     /**
      * 基础MD5加密

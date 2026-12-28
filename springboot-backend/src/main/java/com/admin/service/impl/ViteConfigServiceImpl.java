@@ -102,7 +102,7 @@ public class ViteConfigServiceImpl extends ServiceImpl<ViteConfigMapper, ViteCon
             }
             return R.ok(SUCCESS_UPDATE_MSG);
         } catch (Exception e) {
-            return R.err(ERROR_UPDATE_MSG + ": " + e.getMessage());
+            return R.err(ERROR_UPDATE_MSG);
         }
     }
 
@@ -127,7 +127,7 @@ public class ViteConfigServiceImpl extends ServiceImpl<ViteConfigMapper, ViteCon
             updateOrCreateConfig(name, value);
             return R.ok(SUCCESS_UPDATE_MSG);
         } catch (Exception e) {
-            return R.err(ERROR_UPDATE_MSG + ": " + e.getMessage());
+            return R.err(ERROR_UPDATE_MSG);
         }
     }
 

@@ -165,4 +165,19 @@ public class AESCrypto {
             return null;
         }
     }
+
+    /**
+     * 校验消息时间戳，兼容秒与毫秒，允许 ±5 分钟误差
+     */
+    public static void validateTimestamp(Long timestamp) {
+        if (timestamp == null) {
+            throw new IllegalArgumentException("缺少消息时间戳");
+        }
+        long now = System.currentTimeMillis();
+        boolean millisValid = Math.abs(now - timestamp) <= 5 * 60 * 1000L;
+        boolean secondsValid = Math.abs(now / 1000 - timestamp) <= 5 * 60L;
+        if (!millisValid && !secondsValid) {
+            throw new IllegalArgumentException("消息时间戳无效或已过期");
+        }
+    }
 } 

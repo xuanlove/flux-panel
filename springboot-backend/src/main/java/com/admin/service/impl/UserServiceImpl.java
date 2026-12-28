@@ -7,6 +7,8 @@ import cn.hutool.core.util.StrUtil;
 import com.admin.common.dto.*;
 import com.admin.common.lang.R;
 import com.admin.common.utils.GostUtil;
+import com.admin.common.utils.HttpContextUtils;
+import com.admin.common.utils.IpUtils;
 import com.admin.common.utils.JwtUtil;
 import com.admin.common.utils.Md5Util;
 import com.admin.entity.*;
@@ -15,6 +17,7 @@ import com.admin.mapper.UserMapper;
 import com.admin.mapper.UserTunnelMapper;
 import com.admin.service.*;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +30,7 @@ import javax.annotation.Resource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * <p>
@@ -79,6 +83,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     /** 默认账号密码 */
     private static final String DEFAULT_USERNAME = "admin_user";
     private static final String DEFAULT_PASSWORD = "admin_user";
+
+    /** 登录失败限制：10 分钟内连续失败 5 次锁定 10 分钟 */
+    private static final int MAX_LOGIN_FAILURES = 5;
+    private static final long LOGIN_FAILURE_WINDOW_MILLIS = 10 * 60 * 1000L;
+    private static final ConcurrentHashMap<String, LoginAttempt> LOGIN_ATTEMPTS = new ConcurrentHashMap<>();
     
     /** 登录响应字段名 */
     private static final String LOGIN_TOKEN_FIELD = "token";
@@ -140,11 +149,17 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
 
 
-        // 2. 验证用户凭据
+        // 2. 验证用户凭据（带失败次数限制）
+        String loginKey = buildLoginAttemptKey(loginDto.getUsername());
+        if (isLoginLocked(loginKey)) {
+            return R.err("登录失败次数过多，请稍后再试");
+        }
         LoginValidationResult validationResult = validateUserCredentials(loginDto);
         if (validationResult.isHasError()) {
+            recordLoginFailure(loginKey);
             return R.err(validationResult.getErrorMessage());
         }
+        clearLoginFailures(loginKey);
 
         // 3. 生成令牌并返回用户信息
         User user = validationResult.getUser();
@@ -261,8 +276,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             return result ? R.ok(SUCCESS_DELETE_MSG) : R.err(ERROR_DELETE_FAILED);
             
         } catch (Exception e) {
-            e.printStackTrace();
-            return R.err("删除用户时发生错误：" + e.getMessage());
+            log.error("删除用户时发生错误", e);
+            return R.err("删除用户时发生错误");
         }
     }
 
@@ -286,7 +301,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             
             return R.ok(packageDto);
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("获取套餐信息失败", e);
             return R.err(ERROR_GET_PACKAGE_INFO_FAILED);
         }
     }
@@ -314,8 +329,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
             // 3. 验证当前密码是否正确
             User user = currentUser.getUser();
-            String currentPasswordMd5 = Md5Util.md5(changePasswordDto.getCurrentPassword());
-            if (!user.getPwd().equals(currentPasswordMd5)) {
+            if (!Md5Util.verifyPassword(changePasswordDto.getCurrentPassword(), user.getPwd())) {
                 return R.err(ERROR_CURRENT_PASSWORD_WRONG);
             }
 
@@ -331,15 +345,15 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             User updateUser = new User();
             updateUser.setId(user.getId());
             updateUser.setUser(changePasswordDto.getNewUsername());
-            updateUser.setPwd(Md5Util.md5(changePasswordDto.getNewPassword()));
+            updateUser.setPwd(Md5Util.hashPassword(changePasswordDto.getNewPassword()));
             updateUser.setUpdatedTime(System.currentTimeMillis());
-            
+
             boolean result = this.updateById(updateUser);
             return result ? R.ok("账号密码修改成功") : R.err(ERROR_UPDATE_FAILED);
-            
+
         } catch (Exception e) {
-            e.printStackTrace();
-            return R.err("修改账号密码时发生错误：" + e.getMessage());
+            log.error("修改账号密码时发生错误", e);
+            return R.err("修改账号密码时发生错误");
         }
     }
 
@@ -376,15 +390,87 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             return LoginValidationResult.error(ERROR_LOGIN_CREDENTIALS);
         }
         
-        if (!user.getPwd().equals(Md5Util.md5(loginDto.getPassword()))) {
+        if (!Md5Util.verifyPassword(loginDto.getPassword(), user.getPwd())) {
             return LoginValidationResult.error(ERROR_LOGIN_CREDENTIALS);
         }
-        
-        if (user.getStatus() == USER_STATUS_DISABLED) {
+
+        if (user.getStatus() == null || user.getStatus() == USER_STATUS_DISABLED) {
             return LoginValidationResult.error(ERROR_ACCOUNT_DISABLED);
         }
-        
+
+        // 旧版无盐 MD5 密码在登录成功后自动升级为 PBKDF2
+        if (Md5Util.isLegacyHash(user.getPwd())) {
+            String upgraded = Md5Util.hashPassword(loginDto.getPassword());
+            this.update(null, new UpdateWrapper<User>()
+                    .eq("id", user.getId())
+                    .set("pwd", upgraded)
+                    .set("updated_time", System.currentTimeMillis()));
+            user.setPwd(upgraded);
+        }
+
         return LoginValidationResult.success(user);
+    }
+
+    /**
+     * 登录失败限制相关辅助方法
+     */
+    private static class LoginAttempt {
+        private int failures;
+        private long firstFailureTime;
+        private long lockUntil;
+    }
+
+    private String buildLoginAttemptKey(String username) {
+        String ip = "";
+        try {
+            ip = IpUtils.getIpAddr(HttpContextUtils.getHttpServletRequest());
+        } catch (Exception ignored) {
+        }
+        return (username == null ? "" : username) + "|" + (ip == null ? "" : ip);
+    }
+
+    private boolean isLoginLocked(String key) {
+        LoginAttempt attempt = LOGIN_ATTEMPTS.get(key);
+        if (attempt == null) {
+            return false;
+        }
+        synchronized (attempt) {
+            long now = System.currentTimeMillis();
+            if (attempt.lockUntil > now) {
+                return true;
+            }
+            if (attempt.lockUntil > 0 || now - attempt.firstFailureTime > LOGIN_FAILURE_WINDOW_MILLIS) {
+                LOGIN_ATTEMPTS.remove(key);
+            }
+            return false;
+        }
+    }
+
+    private void recordLoginFailure(String key) {
+        if (LOGIN_ATTEMPTS.size() > 10000) {
+            long now = System.currentTimeMillis();
+            LOGIN_ATTEMPTS.entrySet().removeIf(e -> {
+                LoginAttempt a = e.getValue();
+                return a.lockUntil <= now && now - a.firstFailureTime > LOGIN_FAILURE_WINDOW_MILLIS;
+            });
+        }
+        LoginAttempt attempt = LOGIN_ATTEMPTS.computeIfAbsent(key, k -> new LoginAttempt());
+        synchronized (attempt) {
+            long now = System.currentTimeMillis();
+            if (attempt.firstFailureTime == 0 || now - attempt.firstFailureTime > LOGIN_FAILURE_WINDOW_MILLIS) {
+                attempt.failures = 0;
+                attempt.firstFailureTime = now;
+                attempt.lockUntil = 0;
+            }
+            attempt.failures++;
+            if (attempt.failures >= MAX_LOGIN_FAILURES) {
+                attempt.lockUntil = now + LOGIN_FAILURE_WINDOW_MILLIS;
+            }
+        }
+    }
+
+    private void clearLoginFailures(String key) {
+        LOGIN_ATTEMPTS.remove(key);
     }
 
     /**
@@ -431,7 +517,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         BeanUtils.copyProperties(userDto, user);
         
         // 设置加密密码
-        user.setPwd(Md5Util.md5(userDto.getPwd()));
+        user.setPwd(Md5Util.hashPassword(userDto.getPwd()));
         
         // 设置默认属性
         user.setStatus(userDto.getStatus() != null ? userDto.getStatus() : USER_STATUS_ACTIVE);
@@ -469,7 +555,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         
         // 处理密码更新
         if (StrUtil.isNotBlank(userUpdateDto.getPwd())) {
-            user.setPwd(Md5Util.md5(userUpdateDto.getPwd()));
+            user.setPwd(Md5Util.hashPassword(userUpdateDto.getPwd()));
         } else {
             user.setPwd(null); // 不更新密码字段
         }
@@ -547,7 +633,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 deleteGostServicesForForward(forward, userId);
             } catch (Exception e) {
                 // 记录错误但继续删除，避免因为Gost服务删除失败而阻断用户删除
-                System.err.println("删除用户转发对应的Gost服务失败，转发ID: " + forward.getId() + ", 错误: " + e.getMessage());
+                log.warn("删除用户转发对应的Gost服务失败，转发ID: {}, 错误: {}", forward.getId(), e.getMessage());
             }
             
             // 删除数据库中的转发记录
@@ -697,6 +783,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private UserPackageDto.UserInfoDto buildUserInfoDto(User user) {
         UserPackageDto.UserInfoDto userInfo = new UserPackageDto.UserInfoDto();
         userInfo.setId(user.getId());
+        userInfo.setName(user.getUser());
         userInfo.setUser(user.getUser());
         userInfo.setStatus(user.getStatus());
         userInfo.setFlow(user.getFlow());

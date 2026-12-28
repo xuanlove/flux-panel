@@ -24,7 +24,7 @@ public class IpUtils {
                     try {
                         inet = InetAddress.getLocalHost();
                     } catch (UnknownHostException e) {
-                        e.printStackTrace();
+                        // 获取本机 IP 失败时忽略，使用原始地址
                     }
                     ipAddress = inet.getHostAddress();
                 }

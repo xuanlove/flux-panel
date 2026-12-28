@@ -73,14 +73,14 @@ public class WebSocketServer extends TextWebSocketHandler {
                 String type = session.getAttributes().get("type").toString();
                 String nodeSecret = (String) session.getAttributes().get("nodeSecret");
 
-                // 尝试解密消息
-                String decryptedPayload = decryptMessageIfNeeded(message.getPayload(), nodeSecret);
+                // 节点消息必须加密；管理员通道仅接收服务端广播，不处理客户端消息
+                String decryptedPayload = decryptMessageIfNeeded(message.getPayload(), nodeSecret, Objects.equals(type, "1"));
 
                 if (decryptedPayload.contains("memory_usage")){
                     // 先发送确认消息
                     sendToUser(session, "{\"type\":\"call\"}", nodeSecret);
                 }else if (decryptedPayload.contains("requestId")) {
-                    log.info("收到消息: {}", decryptedPayload);
+                    log.debug("收到消息: {}", decryptedPayload);
                     // 处理命令响应消息
                     try {
                         JSONObject responseJson = JSONObject.parseObject(decryptedPayload);
@@ -115,7 +115,7 @@ public class WebSocketServer extends TextWebSocketHandler {
                         log.info("处理响应消息失败: {}", e.getMessage(), e);
                     }
                 } else {
-                    log.info("收到消息: {}", decryptedPayload);
+                    log.debug("收到消息: {}", decryptedPayload);
                 }
 
                 // 如果是节点类型，转发消息给其他会话
@@ -140,34 +140,35 @@ public class WebSocketServer extends TextWebSocketHandler {
     }
 
     /**
-     * 尝试解密消息（如果需要）
+     * 解密消息：节点消息要求必须为加密格式并校验时间戳
      */
-    private String decryptMessageIfNeeded(String payload, String nodeSecret) {
+    private String decryptMessageIfNeeded(String payload, String nodeSecret, boolean requireEncryption) {
         if (payload == null || payload.trim().isEmpty()) {
             return payload;
         }
 
+        EncryptedMessage encryptedMessage;
         try {
-            // 尝试解析为加密消息格式
-            EncryptedMessage encryptedMessage = JSON.parseObject(payload, EncryptedMessage.class);
-            
-            if (encryptedMessage.isEncrypted() && encryptedMessage.getData() != null) {
-                // 获取或创建加密器
-                AESCrypto crypto = getOrCreateCrypto(nodeSecret);
-                if (crypto == null) {
-                    log.info("⚠️ 收到加密消息但无法创建解密器，使用原始数据");
-                    return payload;
-                }
-                
-                // 解密数据
-                String decryptedData = crypto.decryptString(encryptedMessage.getData());
-                return decryptedData;
-            }
+            encryptedMessage = JSON.parseObject(payload, EncryptedMessage.class);
         } catch (Exception e) {
-            // 解析失败，可能是非加密格式，直接返回原始数据
-            log.info("WebSocket消息未加密或解密失败，使用原始数据: {}", e.getMessage());
+            if (requireEncryption) {
+                throw new IllegalArgumentException("消息格式错误");
+            }
+            return payload;
         }
-        
+
+        if (encryptedMessage != null && encryptedMessage.isEncrypted() && encryptedMessage.getData() != null) {
+            AESCrypto.validateTimestamp(encryptedMessage.getTimestamp());
+            AESCrypto crypto = getOrCreateCrypto(nodeSecret);
+            if (crypto == null) {
+                throw new IllegalStateException("无法创建解密器");
+            }
+            return crypto.decryptString(encryptedMessage.getData());
+        }
+
+        if (requireEncryption) {
+            throw new IllegalArgumentException("未加密的消息已被拒绝");
+        }
         return payload;
     }
 
@@ -470,7 +471,7 @@ public class WebSocketServer extends TextWebSocketHandler {
             data.put("data", msg);
             data.put("requestId", requestId);
             sendToUser(nodeSession, data.toJSONString(), nodeSecret);
-            GostDto result = future.get(10, TimeUnit.SECONDS);
+            GostDto result = future.get(5, TimeUnit.SECONDS);
             
             log.info("成功发送消息到节点 {} 并收到响应: {}", node_id, result.getMsg());
             return result;

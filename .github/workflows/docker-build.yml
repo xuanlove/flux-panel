@@ -225,6 +225,18 @@ jobs:
           mv ./artifacts/amd64/gost-amd64 ./artifacts/gost-amd64
           mv ./artifacts/arm64/gost-arm64 ./artifacts/gost-arm64
 
+      - name: Generate Checksums
+        run: |
+          cd ./artifacts
+          sha256sum gost-amd64 > gost-amd64.sha256
+          sha256sum gost-arm64 > gost-arm64.sha256
+          cd ..
+          sha256sum ./install.sh > ./install.sh.sha256
+          sha256sum ./panel_install.sh > ./panel_install.sh.sha256
+          sha256sum ./docker-compose-v4.yml > ./docker-compose-v4.yml.sha256
+          sha256sum ./docker-compose-v6.yml > ./docker-compose-v6.yml.sha256
+          sha256sum ./gost.sql > ./gost.sql.sha256
+
       - name: Create Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -254,17 +266,24 @@ jobs:
           echo "📤 上传 GOST 二进制文件..."
           gh release upload "${VERSION}" ./artifacts/gost-amd64 --clobber
           gh release upload "${VERSION}" ./artifacts/gost-arm64 --clobber
+          gh release upload "${VERSION}" ./artifacts/gost-amd64.sha256 --clobber
+          gh release upload "${VERSION}" ./artifacts/gost-arm64.sha256 --clobber
           
           echo "📤 上传安装脚本..."
           gh release upload "${VERSION}" ./install.sh --clobber
           gh release upload "${VERSION}" ./panel_install.sh --clobber
+          gh release upload "${VERSION}" ./install.sh.sha256 --clobber
+          gh release upload "${VERSION}" ./panel_install.sh.sha256 --clobber
           
           echo "📤 上传 Docker Compose 配置文件..."
           gh release upload "${VERSION}" ./docker-compose-v4.yml --clobber
           gh release upload "${VERSION}" ./docker-compose-v6.yml --clobber
+          gh release upload "${VERSION}" ./docker-compose-v4.yml.sha256 --clobber
+          gh release upload "${VERSION}" ./docker-compose-v6.yml.sha256 --clobber
           
           echo "📤 上传数据库初始化文件..."
           gh release upload "${VERSION}" ./gost.sql --clobber
+          gh release upload "${VERSION}" ./gost.sql.sha256 --clobber
           
           echo "✅ 所有文件已上传到 Release ${VERSION}"
 
@@ -294,6 +313,9 @@ jobs:
         run: |
           mv ./artifacts/amd64/gost-amd64 ./artifacts/gost-amd64
           mv ./artifacts/arm64/gost-arm64 ./artifacts/gost-arm64
+          cd ./artifacts
+          sha256sum gost-amd64 > gost-amd64.sha256
+          sha256sum gost-arm64 > gost-arm64.sha256
 
       - name: Update GOST binaries in Release
         env:
@@ -305,6 +327,8 @@ jobs:
           
           gh release upload "${VERSION}" ./artifacts/gost-amd64 --clobber
           gh release upload "${VERSION}" ./artifacts/gost-arm64 --clobber
+          gh release upload "${VERSION}" ./artifacts/gost-amd64.sha256 --clobber
+          gh release upload "${VERSION}" ./artifacts/gost-arm64.sha256 --clobber
           
           echo "✅ GOST 二进制文件更新完成！"
           echo "ℹ️ Docker 镜像未重新构建"
@@ -319,6 +343,14 @@ jobs:
     steps:
       - uses: actions/checkout@v3
 
+      - name: Generate Checksums
+        run: |
+          sha256sum ./install.sh > ./install.sh.sha256
+          sha256sum ./panel_install.sh > ./panel_install.sh.sha256
+          sha256sum ./docker-compose-v4.yml > ./docker-compose-v4.yml.sha256
+          sha256sum ./docker-compose-v6.yml > ./docker-compose-v6.yml.sha256
+          sha256sum ./gost.sql > ./gost.sql.sha256
+
       - name: Update Release Files
         env:
           GH_TOKEN: ${{ github.token }}
@@ -331,15 +363,20 @@ jobs:
           echo "📤 更新安装脚本..."
           gh release upload "${VERSION}" ./install.sh --clobber
           gh release upload "${VERSION}" ./panel_install.sh --clobber
+          gh release upload "${VERSION}" ./install.sh.sha256 --clobber
+          gh release upload "${VERSION}" ./panel_install.sh.sha256 --clobber
           
           # 上传 Docker Compose 配置文件（覆盖）
           echo "📤 更新 Docker Compose 配置文件..."
           gh release upload "${VERSION}" ./docker-compose-v4.yml --clobber
           gh release upload "${VERSION}" ./docker-compose-v6.yml --clobber
+          gh release upload "${VERSION}" ./docker-compose-v4.yml.sha256 --clobber
+          gh release upload "${VERSION}" ./docker-compose-v6.yml.sha256 --clobber
           
           # 上传数据库初始化文件（覆盖）
           echo "📤 更新数据库初始化文件..."
           gh release upload "${VERSION}" ./gost.sql --clobber
+          gh release upload "${VERSION}" ./gost.sql.sha256 --clobber
           
           echo "✅ 文件更新完成！Release ${VERSION} 中的脚本和配置已更新"
           echo "ℹ️ Docker 镜像和 GOST 二进制未重新构建"

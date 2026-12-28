@@ -18,11 +18,30 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @Component
 @Aspect
 @Slf4j
 public class LogAspect {
+
+    /** 敏感 JSON 字段脱敏 */
+    private static final Pattern SENSITIVE_JSON_PATTERN = Pattern.compile(
+            "\"(password|pwd|oldPassword|newPassword|currentPassword|confirmPassword|token|secret)\"\\s*:\\s*\"[^\"]*\"");
+    /** 敏感 URL 参数脱敏 */
+    private static final Pattern SENSITIVE_QUERY_PATTERN = Pattern.compile("(secret|token)=([^&\\s\"]+)");
+    /** 安装命令中的 -s 密钥脱敏 */
+    private static final Pattern INSTALL_SECRET_PATTERN = Pattern.compile("(-s\\s+)[A-Za-z0-9_-]+");
+
+    private String maskSensitive(String text) {
+        if (text == null) {
+            return null;
+        }
+        String masked = SENSITIVE_JSON_PATTERN.matcher(text).replaceAll("\"$1\":\"***\"");
+        masked = SENSITIVE_QUERY_PATTERN.matcher(masked).replaceAll("$1=***");
+        masked = INSTALL_SECRET_PATTERN.matcher(masked).replaceAll("$1***");
+        return masked;
+    }
 
     @Pointcut("@annotation(com.admin.common.aop.LogAnnotation)")
     public void pt() {
@@ -71,10 +90,10 @@ public class LogAspect {
         
 
         // 获取请求参数
-        String requestParams = getRequestParams(joinPoint);
-        
+        String requestParams = maskSensitive(getRequestParams(joinPoint));
+
         // 获取返回参数
-        String responseParams = returnValue != null ? JSON.toJSONString(returnValue) : "无返回值";
+        String responseParams = returnValue != null ? maskSensitive(JSON.toJSONString(returnValue)) : "无返回值";
         
         // 合并为一条完整的日志信息
         String logMessage = String.format(
@@ -126,7 +145,7 @@ public class LogAspect {
 
             
             // 获取请求参数
-            String requestParams = getRequestParams(joinPoint);
+            String requestParams = maskSensitive(getRequestParams(joinPoint));
             
             // 获取异常信息
             String exceptionMsg = ex != null ? ex.getMessage() : "未知异常";

@@ -88,6 +88,7 @@ type TcpPingResponse struct {
 type WebSocketReporter struct {
 	url            string
 	addr           string // 保存服务器地址
+	scheme         string // ws:// 或 wss://
 	secret         string // 保存密钥
 	version        string // 保存版本号
 	conn           *websocket.Conn
@@ -213,7 +214,11 @@ func (w *WebSocketReporter) connect() error {
 	}
 
 	// 使用最新的配置重新构建 URL
-	currentURL := "ws://" + w.addr + "/system-info?type=1&secret=" + w.secret + "&version=" + w.version +
+	scheme := w.scheme
+	if scheme == "" {
+		scheme = "ws://"
+	}
+	currentURL := scheme + w.addr + "/system-info?type=1&secret=" + w.secret + "&version=" + w.version +
 		"&http=" + strconv.Itoa(cfg.Http) + "&tls=" + strconv.Itoa(cfg.Tls) + "&socks=" + strconv.Itoa(cfg.Socks)
 
 	u, err := url.Parse(currentURL)
@@ -409,6 +414,11 @@ func (w *WebSocketReporter) handleReceivedMessage(messageType int, message []byt
 
 		// 尝试解析为加密消息格式
 		if err := json.Unmarshal(message, &encryptedWrapper); err == nil && encryptedWrapper.Encrypted {
+			if !isTimestampValid(encryptedWrapper.Timestamp) {
+				fmt.Printf("❌ 收到时间戳无效的加密消息\n")
+				w.sendErrorResponse("InvalidTimestamp", "消息时间戳无效或已过期")
+				return
+			}
 			if w.aesCrypto != nil {
 				// 解密数据
 				decryptedData, err := w.aesCrypto.Decrypt(encryptedWrapper.Data)
@@ -865,12 +875,15 @@ func updateLocalConfigJSON(httpVal int, tlsVal int, socksVal int) error {
 	cfg.Tls = tlsVal
 	cfg.Socks = socksVal
 
-	// 写回
+	// 写回（仅当前用户可读写，避免密钥泄露）
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0600)
 }
 
 // handleCall 处理服务端的call回调消息
@@ -1016,8 +1029,8 @@ func getNetworkStats() NetworkStats {
 func getCPUInfo() CPUInfo {
 	var cpuInfo CPUInfo
 
-	// 获取CPU使用率
-	percentages, err := cpu.Percent(time.Second, false)
+	// 获取CPU使用率（非阻塞，返回距上次调用以来的使用率，避免采集阻塞上报周期）
+	percentages, err := cpu.Percent(0, false)
 	if err == nil && len(percentages) > 0 {
 		cpuInfo.Usage = percentages[0]
 	}
@@ -1042,18 +1055,54 @@ func getMemoryInfo() MemoryInfo {
 // StartWebSocketReporterWithConfig 使用配置字段启动WebSocket报告器
 func StartWebSocketReporterWithConfig(addr string, secret string, http int, tls int, socks int, version string) *WebSocketReporter {
 
-	// 构建初始 WebSocket URL
-	fullURL := "ws://" + addr + "/system-info?type=1&secret=" + secret + "&version=" + version + "&http=" + strconv.Itoa(http) + "&tls=" + strconv.Itoa(tls) + "&socks=" + strconv.Itoa(socks)
+	// 支持通过 https:// 或 wss:// 前缀启用 wss
+	wsScheme := "ws://"
+	cleanAddr := addr
+	if strings.HasPrefix(addr, "https://") {
+		wsScheme = "wss://"
+		cleanAddr = strings.TrimPrefix(addr, "https://")
+	} else if strings.HasPrefix(addr, "wss://") {
+		wsScheme = "wss://"
+		cleanAddr = strings.TrimPrefix(addr, "wss://")
+	} else if strings.HasPrefix(addr, "http://") {
+		cleanAddr = strings.TrimPrefix(addr, "http://")
+	} else if strings.HasPrefix(addr, "ws://") {
+		cleanAddr = strings.TrimPrefix(addr, "ws://")
+	}
 
-	fmt.Printf("🔗 WebSocket连接URL: %s\n", fullURL)
+	// 构建初始 WebSocket URL（日志中隐藏密钥）
+	fullURL := wsScheme + cleanAddr + "/system-info?type=1&secret=" + secret + "&version=" + version + "&http=" + strconv.Itoa(http) + "&tls=" + strconv.Itoa(tls) + "&socks=" + strconv.Itoa(socks)
+
+	fmt.Printf("🔗 WebSocket连接地址: %s/system-info (secret 已隐藏)\n", wsScheme+cleanAddr)
 
 	reporter := NewWebSocketReporter(fullURL, secret)
 	// 保存 addr, secret, version 供重连时使用
-	reporter.addr = addr
+	reporter.addr = cleanAddr
+	reporter.scheme = wsScheme
 	reporter.secret = secret
 	reporter.version = version
 	reporter.Start()
 	return reporter
+}
+
+// isTimestampValid 校验消息时间戳（兼容秒与毫秒，允许 ±5 分钟误差）
+func isTimestampValid(ts int64) bool {
+	if ts <= 0 {
+		return false
+	}
+	nowMs := time.Now().UnixMilli()
+	if abs64(nowMs-ts) <= 5*60*1000 {
+		return true
+	}
+	nowSec := time.Now().Unix()
+	return abs64(nowSec-ts) <= 5*60
+}
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // handleTcpPing 处理TCP ping诊断命令

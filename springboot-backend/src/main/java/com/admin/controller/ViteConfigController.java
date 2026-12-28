@@ -23,7 +23,7 @@ public class ViteConfigController extends BaseController {
 
     /**
      * 获取所有网站配置
-     * 前端无需权限即可访问，用于获取网站基本信息
+     * 需要登录（前端管理页面使用）
      */
     @LogAnnotation
     @PostMapping("/list")
@@ -33,7 +33,7 @@ public class ViteConfigController extends BaseController {
 
     /**
      * 根据配置名获取配置值
-     * 前端无需权限即可访问，用于获取特定配置
+     * 无需登录（前端启动时读取 app_name 等公开配置）
      */
     @LogAnnotation
     @PostMapping("/get")

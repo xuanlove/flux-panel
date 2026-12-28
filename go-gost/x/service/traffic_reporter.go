@@ -27,8 +27,17 @@ type TrafficReportItem struct {
 }
 
 func SetHTTPReportURL(addr string, secret string) {
-	httpReportURL = "http://" + addr + "/flow/upload?secret=" + secret
-	configReportURL = "http://" + addr + "/flow/config?secret=" + secret
+	// 支持通过 https:// 前缀启用 https 上报
+	scheme := "http://"
+	cleanAddr := addr
+	if strings.HasPrefix(addr, "https://") {
+		scheme = "https://"
+		cleanAddr = strings.TrimPrefix(addr, "https://")
+	} else if strings.HasPrefix(addr, "http://") {
+		cleanAddr = strings.TrimPrefix(addr, "http://")
+	}
+	httpReportURL = scheme + cleanAddr + "/flow/upload?secret=" + secret
+	configReportURL = scheme + cleanAddr + "/flow/config?secret=" + secret
 
 	// 创建 AES 加密器
 	var err error

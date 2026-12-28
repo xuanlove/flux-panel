@@ -46,6 +46,42 @@ show_menu() {
   echo "==============================================="
 }
 
+# 计算文件 sha256（兼容 Linux/macOS）
+calc_sha256() {
+  if command -v sha256sum &> /dev/null; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum &> /dev/null; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo ""
+  fi
+}
+
+# 校验文件 sha256（若发布方提供 .sha256 文件）
+verify_sha256() {
+  local file="$1"
+  local url="$2"
+  local sha_file="${file}.sha256"
+  if curl -fsSL "$url" -o "$sha_file" 2>/dev/null; then
+    local expected actual
+    expected=$(awk '{print $1}' "$sha_file" | head -n1)
+    actual=$(calc_sha256 "$file")
+    rm -f "$sha_file"
+    if [[ -z "$actual" ]]; then
+      echo "⚠️ 当前系统缺少 sha256sum/shasum，跳过校验"
+      return 0
+    fi
+    if [[ "$expected" != "$actual" ]]; then
+      echo "❌ 文件校验失败: $file"
+      return 1
+    fi
+    echo "✅ 文件校验通过: $file"
+  else
+    echo "⚠️ 未找到校验文件，跳过校验: $file"
+  fi
+  return 0
+}
+
 # 删除脚本自身
 delete_self() {
   echo ""
@@ -181,6 +217,10 @@ install_gost() {
     echo "❌ 下载失败，请检查网络或下载链接。"
     exit 1
   fi
+  if ! verify_sha256 "$INSTALL_DIR/gost" "${DOWNLOAD_URL}.sha256"; then
+    rm -f "$INSTALL_DIR/gost"
+    exit 1
+  fi
   chmod +x "$INSTALL_DIR/gost"
   echo "✅ 下载完成"
 
@@ -265,6 +305,10 @@ update_gost() {
     echo "❌ 下载失败。"
     return 1
   fi
+  if ! verify_sha256 "$INSTALL_DIR/gost.new" "${DOWNLOAD_URL}.sha256"; then
+    rm -f "$INSTALL_DIR/gost.new"
+    return 1
+  fi
 
   # 停止服务
   if systemctl list-units --full -all | grep -Fq "gost.service"; then
@@ -333,7 +377,7 @@ main() {
   # 显示交互式菜单
   while true; do
     show_menu
-    read -p "请输入选项 (1-5): " choice
+    read -p "请输入选项 (1-4): " choice
     
     case $choice in
       1)
@@ -352,17 +396,12 @@ main() {
         exit 0
         ;;
       4)
-        block_protocol
-        delete_self
-        exit 0
-        ;;
-      5)
         echo "👋 退出脚本"
         delete_self
         exit 0
         ;;
       *)
-        echo "❌ 无效选项，请输入 1-5"
+        echo "❌ 无效选项，请输入 1-4"
         echo ""
         ;;
     esac

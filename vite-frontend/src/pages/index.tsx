@@ -198,9 +198,19 @@ export default function IndexPage() {
       localStorage.setItem("name", response.data.name);
       localStorage.setItem("admin", (response.data.role_id === 0).toString());
 
-      // 登录成功
+      // 登录成功，优先返回失效前访问的页面
+      let redirectPath = '/dashboard';
+      try {
+        const savedRedirect = sessionStorage.getItem('redirectAfterLogin');
+        sessionStorage.removeItem('redirectAfterLogin');
+        if (savedRedirect && savedRedirect.startsWith('/') && !savedRedirect.startsWith('//')) {
+          redirectPath = savedRedirect;
+        }
+      } catch {
+        // ignore storage errors
+      }
       toast.success('登录成功');
-      navigate("/dashboard");
+      navigate(redirectPath);
 
     } catch (error) {
       console.error('登录错误:', error);

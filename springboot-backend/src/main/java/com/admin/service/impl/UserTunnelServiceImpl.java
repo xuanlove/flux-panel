@@ -20,6 +20,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -39,6 +40,7 @@ import java.util.Map;
  * @author QAQ
  * @since 2025-06-03
  */
+@Slf4j
 @Service
 public class UserTunnelServiceImpl extends ServiceImpl<UserTunnelMapper, UserTunnel> implements UserTunnelService {
 
@@ -132,6 +134,8 @@ public class UserTunnelServiceImpl extends ServiceImpl<UserTunnelMapper, UserTun
             removeUserTunnelForwards(userTunnel.getUserId(), userTunnel.getTunnelId());
         } catch (Exception e) {
             // 转发删除失败，记录日志但不阻止权限删除
+            log.warn("删除用户隧道权限关联转发失败，userId: {}, tunnelId: {}, 错误: {}",
+                    userTunnel.getUserId(), userTunnel.getTunnelId(), e.getMessage());
         }
 
         
@@ -312,7 +316,7 @@ public class UserTunnelServiceImpl extends ServiceImpl<UserTunnelMapper, UserTun
             }
             
             // 2. 如果是隧道转发，删除远端服务
-            if (tunnel.getType() == 1 && outNode != null && !outNode.getId().equals(inNode != null ? inNode.getId() : null)) {
+            if (tunnel.getType() == 2 && outNode != null && !outNode.getId().equals(inNode != null ? inNode.getId() : null)) {
                 try {
                     GostUtil.DeleteRemoteService(outNode.getId(), serviceName);
                 } catch (Exception e) {
@@ -321,7 +325,7 @@ public class UserTunnelServiceImpl extends ServiceImpl<UserTunnelMapper, UserTun
             }
             
             // 3. 如果是隧道转发，最后删除转发链
-            if (tunnel.getType() == 1 && inNode != null) {
+            if (tunnel.getType() == 2 && inNode != null) {
                 try {
                     GostUtil.DeleteChains(inNode.getId(), serviceName);
                 } catch (Exception e) {
@@ -365,17 +369,6 @@ public class UserTunnelServiceImpl extends ServiceImpl<UserTunnelMapper, UserTun
     }
 
 
-    /**
-     * 检查用户隧道是否启用且有到期时间
-     * 
-     * @param userTunnel 用户隧道对象
-     * @return 是否启用且有到期时间
-     */
-    private boolean isEnabledAndHasExpTime(UserTunnel userTunnel) {
-        return userTunnel.getStatus() != null && userTunnel.getStatus() == 1 
-                && userTunnel.getExpTime() != null;
-    }
-    
     /**
      * 检查限速规则是否发生变化
      * 

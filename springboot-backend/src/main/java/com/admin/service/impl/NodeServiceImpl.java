@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import com.admin.common.dto.GostDto;
 import com.admin.common.dto.NodeDto;
 import com.admin.common.dto.NodeUpdateDto;
+import com.admin.common.exception.BusinessException;
 import com.admin.common.lang.R;
 import com.admin.common.utils.WebSocketServer;
 import com.admin.entity.Node;
@@ -45,6 +46,9 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     
     /** 节点默认状态：启用 */
     private static final int NODE_STATUS_ACTIVE = 0;
+
+    /** 发布版本号（与安装脚本/镜像版本保持一致） */
+    private static final String RELEASE_VERSION = "1.4.3";
     
     /** 成功响应消息 */
     private static final String SUCCESS_CREATE_MSG = "节点创建成功";
@@ -209,7 +213,7 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     public Node getNodeById(Long id) {
         Node node = this.getById(id);
         if (node == null) {
-            throw new RuntimeException(ERROR_NODE_NOT_FOUND);
+            throw new BusinessException(ERROR_NODE_NOT_FOUND);
         }
         return node;
     }
@@ -363,7 +367,9 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         StringBuilder command = new StringBuilder();
         
         // 第一部分：下载安装脚本  
-        command.append("curl -L https://github.com/bqlpfy/flux-panel/releases/download/1.4.3/install.sh")
+        command.append("curl -L https://github.com/bqlpfy/flux-panel/releases/download/")
+               .append(RELEASE_VERSION)
+               .append("/install.sh")
                .append(" -o ./install.sh && chmod +x ./install.sh && ");
         
         // 处理服务器地址，如果是IPv6需要添加方括号
@@ -438,22 +444,22 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     private void validatePortRange(Integer portSta, Integer portEnd) {
         // 检查起始端口是否为空
         if (portSta == null) {
-            throw new RuntimeException(ERROR_PORT_STA_REQUIRED);
+            throw new BusinessException(ERROR_PORT_STA_REQUIRED);
         }
         
         // 检查结束端口是否为空
         if (portEnd == null) {
-            throw new RuntimeException(ERROR_PORT_END_REQUIRED);
+            throw new BusinessException(ERROR_PORT_END_REQUIRED);
         }
         
         // 检查端口范围是否在有效区间内
         if (portSta < 1 || portSta > 65535 || portEnd < 1 || portEnd > 65535) {
-            throw new RuntimeException(ERROR_PORT_RANGE_INVALID);
+            throw new BusinessException(ERROR_PORT_RANGE_INVALID);
         }
         
         // 检查端口顺序是否正确
         if (portEnd < portSta) {
-            throw new RuntimeException(ERROR_PORT_ORDER_INVALID);
+            throw new BusinessException(ERROR_PORT_ORDER_INVALID);
         }
     }
 

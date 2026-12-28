@@ -10,6 +10,7 @@ import javax.annotation.PostConstruct;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
@@ -27,7 +28,7 @@ public class JwtUtil {
     private static String SECRET_KEY;
     
     // token有效期，7天
-    private static final long EXPIRE_TIME = 90L * 24 * 60 * 60 * 1000;
+    private static final long EXPIRE_TIME = 7L * 24 * 60 * 60 * 1000;
     // 算法
     private static final String ALGORITHM = "HmacSHA256";
 
@@ -64,6 +65,8 @@ public class JwtUtil {
             payload.put("user", user.getUser());
             payload.put("name", user.getUser());
             payload.put("role_id", user.getRoleId());
+            // 密码/用户名/角色变更后使旧 token 失效
+            payload.put("pv", computePv(user));
 
             String payloadJson = JSON.toJSONString(payload);
             String encodedPayload = Base64.getUrlEncoder().withoutPadding()
@@ -100,9 +103,10 @@ public class JwtUtil {
             String encodedPayload = parts[1];
             String signature = parts[2];
 
-            // 验证签名
+            // 验证签名（恒定时间比较）
             String expectedSignature = calculateSignature(encodedHeader, encodedPayload);
-            if (!expectedSignature.equals(signature)) {
+            if (!MessageDigest.isEqual(expectedSignature.getBytes(StandardCharsets.UTF_8),
+                    signature.getBytes(StandardCharsets.UTF_8))) {
                 return false;
             }
 
@@ -116,6 +120,31 @@ public class JwtUtil {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * 计算用于校验 token 是否失效的版本值（密码、用户名、角色变化后变化）
+     */
+    public static String computePv(User user) {
+        if (user == null) {
+            return null;
+        }
+        String pwd = user.getPwd() == null ? "" : user.getPwd();
+        String name = user.getUser() == null ? "" : user.getUser();
+        String role = user.getRoleId() == null ? "" : user.getRoleId().toString();
+        return Md5Util.md5(pwd + ":" + name + ":" + role);
+    }
+
+    /**
+     * 从JWT Token中获取版本值 pv
+     */
+    public static String getPvFromToken(String token) {
+        String[] parts = token.split("\\.");
+        String encodedPayload = parts[1];
+        String decodedPayload = new String(Base64.getUrlDecoder().decode(encodedPayload), StandardCharsets.UTF_8);
+        Map<String, Object> payload = JSON.parseObject(decodedPayload, Map.class);
+        Object pv = payload.get("pv");
+        return pv == null ? null : pv.toString();
     }
 
     /**

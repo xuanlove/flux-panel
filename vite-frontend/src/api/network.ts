@@ -48,19 +48,21 @@ function handleTokenExpired() {
   window.localStorage.removeItem('token');
   window.localStorage.removeItem('role_id');
   window.localStorage.removeItem('name');
-  
-  // 跳转到登录页面
+
+  // 跳转到登录页面，并记录当前地址以便登录后返回
   if (window.location.pathname !== '/') {
+    try {
+      window.sessionStorage.setItem('redirectAfterLogin', window.location.pathname + window.location.search);
+    } catch {
+      // ignore storage errors
+    }
     window.location.href = '/';
   }
 }
 
-// 检查响应是否为token失效
+// 检查响应是否为token失效（以后端返回的 code=401 为准）
 function isTokenExpired(response: ApiResponse) {
-  return response && response.code === 401 && 
-         (response.msg === '未登录或token已过期' || 
-          response.msg === '无效的token或token已过期' ||
-          response.msg === '无法获取用户权限信息');
+  return !!response && response.code === 401;
 }
 
 const Network = {

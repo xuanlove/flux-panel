@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [
     react(),
   ],
-  base: '/',    
+  // Web 部署默认使用根路径；移动端可通过 VITE_BASE=./ 或 --base=./ 生成相对路径产物
+  base: process.env.VITE_BASE || '/',
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -19,9 +20,5 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    minify: false,  
-    rollupOptions: {
-      treeshake: false,
-    }
   }
 });

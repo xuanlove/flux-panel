@@ -158,6 +158,42 @@ generate_random() {
   LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c16
 }
 
+# 计算文件 sha256（兼容 Linux/macOS）
+calc_sha256() {
+  if command -v sha256sum &> /dev/null; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum &> /dev/null; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo ""
+  fi
+}
+
+# 校验文件 sha256（若发布方提供 .sha256 文件）
+verify_sha256() {
+  local file="$1"
+  local url="$2"
+  local sha_file="${file}.sha256"
+  if curl -fsSL "$url" -o "$sha_file" 2>/dev/null; then
+    local expected actual
+    expected=$(awk '{print $1}' "$sha_file" | head -n1)
+    actual=$(calc_sha256 "$file")
+    rm -f "$sha_file"
+    if [[ -z "$actual" ]]; then
+      echo "⚠️ 当前系统缺少 sha256sum/shasum，跳过校验"
+      return 0
+    fi
+    if [[ "$expected" != "$actual" ]]; then
+      echo "❌ 文件校验失败: $file"
+      return 1
+    fi
+    echo "✅ 文件校验通过: $file"
+  else
+    echo "⚠️ 未找到校验文件，跳过校验: $file"
+  fi
+  return 0
+}
+
 # 删除脚本自身
 delete_self() {
   echo ""
@@ -197,6 +233,10 @@ install_panel() {
   DOCKER_COMPOSE_URL=$(get_docker_compose_url)
   echo "📡 选择配置文件：$(basename "$DOCKER_COMPOSE_URL")"
   curl -L -o docker-compose.yml "$DOCKER_COMPOSE_URL"
+  if ! verify_sha256 "docker-compose.yml" "${DOCKER_COMPOSE_URL}.sha256"; then
+    echo "❌ 配置文件校验失败，终止安装"
+    exit 1
+  fi
 
   # 检查 gost.sql 是否已存在
   if [[ -f "gost.sql" ]]; then
@@ -204,6 +244,10 @@ install_panel() {
   else
     echo "📡 下载数据库初始化文件..."
     curl -L -o gost.sql "$GOST_SQL_URL"
+    if ! verify_sha256 "gost.sql" "${GOST_SQL_URL}.sha256"; then
+      echo "❌ 数据库初始化文件校验失败，终止安装"
+      exit 1
+    fi
   fi
   echo "✅ 文件准备完成"
 
@@ -221,6 +265,7 @@ JWT_SECRET=$JWT_SECRET
 FRONTEND_PORT=$FRONTEND_PORT
 BACKEND_PORT=$BACKEND_PORT
 EOF
+chmod 600 .env
 
   echo "🚀 启动 docker 服务..."
   $DOCKER_CMD up -d
@@ -244,6 +289,10 @@ update_panel() {
   DOCKER_COMPOSE_URL=$(get_docker_compose_url)
   echo "📡 选择配置文件：$(basename "$DOCKER_COMPOSE_URL")"
   curl -L -o docker-compose.yml "$DOCKER_COMPOSE_URL"
+  if ! verify_sha256 "docker-compose.yml" "${DOCKER_COMPOSE_URL}.sha256"; then
+    echo "❌ 配置文件校验失败，终止更新"
+    return 1
+  fi
   echo "✅ 下载完成"
 
   # 自动检测并配置 IPv6 支持
@@ -903,6 +952,31 @@ DEALLOCATE PREPARE stmt;
 UPDATE \`statistics_flow\`
 SET \`created_time\` = UNIX_TIMESTAMP() * 1000
 WHERE \`created_time\` = 0 OR \`created_time\` IS NULL;
+
+-- 补充常用查询索引（幂等：已存在则跳过）
+SET @sql = (SELECT IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = 'forward' AND index_name = 'idx_forward_user_id'), 'ALTER TABLE \`forward\` ADD INDEX \`idx_forward_user_id\` (\`user_id\`);', 'SELECT "Index idx_forward_user_id exists";'));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (SELECT IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = 'forward' AND index_name = 'idx_forward_tunnel_id'), 'ALTER TABLE \`forward\` ADD INDEX \`idx_forward_tunnel_id\` (\`tunnel_id\`);', 'SELECT "Index idx_forward_tunnel_id exists";'));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (SELECT IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = 'user_tunnel' AND index_name = 'idx_user_tunnel_user_id'), 'ALTER TABLE \`user_tunnel\` ADD INDEX \`idx_user_tunnel_user_id\` (\`user_id\`);', 'SELECT "Index idx_user_tunnel_user_id exists";'));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (SELECT IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = 'user_tunnel' AND index_name = 'idx_user_tunnel_tunnel_id'), 'ALTER TABLE \`user_tunnel\` ADD INDEX \`idx_user_tunnel_tunnel_id\` (\`tunnel_id\`);', 'SELECT "Index idx_user_tunnel_tunnel_id exists";'));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (SELECT IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = 'tunnel' AND index_name = 'idx_tunnel_in_node_id'), 'ALTER TABLE \`tunnel\` ADD INDEX \`idx_tunnel_in_node_id\` (\`in_node_id\`);', 'SELECT "Index idx_tunnel_in_node_id exists";'));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (SELECT IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = 'tunnel' AND index_name = 'idx_tunnel_out_node_id'), 'ALTER TABLE \`tunnel\` ADD INDEX \`idx_tunnel_out_node_id\` (\`out_node_id\`);', 'SELECT "Index idx_tunnel_out_node_id exists";'));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (SELECT IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = 'statistics_flow' AND index_name = 'idx_statistics_flow_user_id'), 'ALTER TABLE \`statistics_flow\` ADD INDEX \`idx_statistics_flow_user_id\` (\`user_id\`);', 'SELECT "Index idx_statistics_flow_user_id exists";'));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = (SELECT IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = 'statistics_flow' AND index_name = 'idx_statistics_flow_created_time'), 'ALTER TABLE \`statistics_flow\` ADD INDEX \`idx_statistics_flow_created_time\` (\`created_time\`);', 'SELECT "Index idx_statistics_flow_created_time exists";'));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 EOF
 

@@ -193,7 +193,11 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
         }
 
         // 4. 调用Gost API删除限速器
-        deleteGostLimiter(id, tunnel);
+        GostDto gostResult = deleteGostLimiter(id, tunnel);
+        if (!isGostOperationSuccess(gostResult)
+                && (gostResult.getMsg() == null || !gostResult.getMsg().contains(GOST_NOT_FOUND_MSG))) {
+            return R.err(gostResult.getMsg() == null ? ERROR_DELETE_MSG : gostResult.getMsg());
+        }
 
         // 5. 删除限速规则
         boolean result = this.removeById(id);
@@ -220,18 +224,6 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
         }
         
         return TunnelValidationResult.success(tunnel);
-    }
-
-    /**
-     * 验证隧道是否存在且名称匹配（兼容原有方法）
-     * 
-     * @param tunnelId 隧道ID
-     * @param tunnelName 隧道名称
-     * @return 验证结果响应
-     */
-    private R validateTunnel(Long tunnelId, String tunnelName) {
-        TunnelValidationResult result = validateTunnelWithResult(tunnelId, tunnelName);
-        return result.isHasError() ? R.err(result.getErrorMessage()) : R.ok(result.getTunnel());
     }
 
     /**
@@ -286,7 +278,7 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
      * @return 操作结果响应
      */
     private R addGostLimiter(SpeedLimit speedLimit, Tunnel tunnel) {
-        String speedInMBps = convertBitsToMBps(speedLimit.getSpeed());
+        String speedInMBps = convertMbpsToMBps(speedLimit.getSpeed());
         Node node = nodeService.getNodeById(tunnel.getInNodeId());
         
         GostDto gostResult = GostUtil.AddLimiters(
@@ -306,7 +298,7 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
      * @return 操作结果响应
      */
     private R updateGostLimiter(SpeedLimit speedLimit, Tunnel tunnel) {
-        String speedInMBps = convertBitsToMBps(speedLimit.getSpeed());
+        String speedInMBps = convertMbpsToMBps(speedLimit.getSpeed());
         Node node = nodeService.getNodeById(tunnel.getInNodeId());
 
         // 尝试更新限速器
@@ -327,11 +319,9 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
      * @param tunnel 隧道对象
      * @return 操作结果响应
      */
-    private R deleteGostLimiter(Long speedLimitId, Tunnel tunnel) {
+    private GostDto deleteGostLimiter(Long speedLimitId, Tunnel tunnel) {
         Node node = nodeService.getNodeById(tunnel.getInNodeId());
-        GostDto gostResult = GostUtil.DeleteLimiters(node.getId(), speedLimitId);
-        
-        return isGostOperationSuccess(gostResult) ? R.ok() : R.err(gostResult.getMsg());
+        return GostUtil.DeleteLimiters(node.getId(), speedLimitId);
     }
 
     /**
@@ -350,7 +340,7 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
      * @param speedInBits 比特率速度
      * @return 兆字节每秒字符串
      */
-    private String convertBitsToMBps(Integer speedInBits) {
+    private String convertMbpsToMBps(Integer speedInBits) {
         double mbs = speedInBits / BITS_TO_BYTES_RATIO;
         BigDecimal bd = new BigDecimal(mbs).setScale(1, RoundingMode.HALF_UP);
         return bd.doubleValue() + "";
